@@ -14,6 +14,8 @@ import pandas as pd
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from hyve.tools.forecast_crps.errors import InputContractError
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -37,8 +39,9 @@ class Aggregation(StrictModel):
     start_frequency: str = Field(
         default="1D",
         description=(
-            "time between forecast start times, a divisor of a day such as"
-            " '1D', '12h' or '6h'; start times are on this grid from 00 UTC"
+            "time between forecast start times, a whole number of hours that"
+            " divides a day, such as '1D', '12h' or '6h'; start times are on"
+            " this grid from 00 UTC"
         ),
     )
     allow_missing: bool = Field(
@@ -60,6 +63,12 @@ class Aggregation(StrictModel):
         if freq <= pd.Timedelta(0) or day % freq != pd.Timedelta(0):
             raise ValueError(
                 f"start_frequency must divide a day (e.g. '1D', '12h', '6h'), got {v!r}"
+            )
+        if freq % pd.Timedelta(hours=1) != pd.Timedelta(0):
+            raise ValueError(
+                "start_frequency must be a whole number of hours (e.g. '1D',"
+                f" '12h', '6h'), got {v!r}; score files are named by the hour of"
+                " the start time"
             )
         return v
 
@@ -158,9 +167,28 @@ def load_config(
     """Configuration from `defaults`, then the YAML file at `path`, then `overrides`.
 
     Overrides that are None (command line flags not given) are ignored.
+    Raises InputContractError if the file cannot be read, is not valid YAML or
+    does not hold a mapping of settings.
     """
     data = dict(defaults or {})
     if path is not None:
-        with open(path) as f:
-            data = _merge(data, yaml.safe_load(f) or {})
+        try:
+            with open(path) as f:
+                loaded = yaml.safe_load(f)
+        except (OSError, UnicodeDecodeError) as err:
+            raise InputContractError(
+                f"cannot read the configuration file {path}: {err}"
+            ) from err
+        except yaml.YAMLError as err:
+            raise InputContractError(
+                f"configuration file {path} is not valid YAML: {err}"
+            ) from err
+        if loaded is None:
+            loaded = {}
+        if not isinstance(loaded, dict):
+            raise InputContractError(
+                f"configuration file {path} must hold a mapping of settings"
+                f" (key: value lines), not a {type(loaded).__name__}"
+            )
+        data = _merge(data, loaded)
     return ForecastCrpsConfig(**_merge(data, overrides))

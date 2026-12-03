@@ -128,6 +128,19 @@ def test_start_frequency_dividing_a_day_is_accepted(value):
     assert Aggregation(start_frequency=value).start_step <= pd.Timedelta(days=1)
 
 
+@pytest.mark.parametrize("value", ["12h", "6h", "1h", "1D", "3600s"])
+def test_start_frequency_of_whole_hours_is_accepted(value):
+    assert Aggregation(start_frequency=value).start_frequency == value
+
+
+@pytest.mark.parametrize("value", ["30min", "90min", "1h30min", "1500ms"])
+def test_start_frequency_must_be_a_whole_number_of_hours(value):
+    # 30min and 1h30min divide a day or not; either way score files are named
+    # by the hour of the start time
+    with pytest.raises(ValidationError, match="whole number of hours"):
+        Aggregation(start_frequency=value)
+
+
 @pytest.mark.parametrize("value", ["5h", "2D", "0h", "-6h", "daily"])
 def test_start_frequency_must_divide_a_day(value):
     with pytest.raises(ValidationError, match="start_frequency"):

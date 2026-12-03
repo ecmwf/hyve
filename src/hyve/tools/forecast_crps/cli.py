@@ -418,8 +418,8 @@ def _medium_range_parser():
     agg.add_argument(
         "--start_frequency",
         help=(
-            "time between forecast start times, a divisor of a day such as 1D,"
-            " 12h or 6h (default: 1D)"
+            "time between forecast start times, a whole number of hours that"
+            " divides a day, such as 1D, 12h or 6h (default: 1D)"
         ),
     )
     agg.add_argument(
@@ -479,13 +479,32 @@ def forecast_paths(path):
     return paths
 
 
+def check_forecast_start_times(paths):
+    """Reject a batch of forecast files whose scores would not get distinct names.
+
+    Every start time must be a full hour and appear in one file only; nothing
+    is written before this has passed.
+    """
+    starts, names = [], []
+    for path in paths:
+        name = f"forecast file {path.name}"
+        with xr.open_dataset(path) as forecast:
+            frt = medium_range.start_time(forecast, name)
+        medium_range.check_hour_aligned(frt, name)
+        starts.append(frt)
+        names.append(name)
+    medium_range.check_unique_start_times(starts, names)
+
+
 def run_score(args, config):
+    paths = forecast_paths(args.forecast)
+    check_forecast_start_times(paths)
     reanalysis = xr.open_dataset(args.reanalysis)
     climatology = None
     if config.climatology is not None:
         climatology = xr.open_dataset(config.climatology)
     os.makedirs(args.output, exist_ok=True)
-    for path in forecast_paths(args.forecast):
+    for path in paths:
         log.info(f"Scoring {path}")
         with xr.open_dataset(path) as forecast:
             scores = medium_range.score_start_date(

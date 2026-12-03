@@ -261,6 +261,21 @@ def _write_atomic(ds, path):
     return path
 
 
+def check_hour_aligned(frt, name):
+    """Raise InputContractError unless the start time `frt` is a full hour.
+
+    Score files are named by the hour of their start time, so a start time
+    with minutes or seconds would share a name with another start time.
+    """
+    frt = pd.Timestamp(frt)
+    if frt != frt.floor("h"):
+        raise InputContractError(
+            f"{name} has the start time {frt:%Y-%m-%d %H:%M:%S}, not on a full"
+            " hour; score files are named scores_YYYYMMDDHH.nc by the hour of"
+            " the start time, so start times must be full hours"
+        )
+
+
 def score_file_name(frt):
     return f"scores_{pd.Timestamp(frt):%Y%m%d%H}.nc"
 
@@ -268,6 +283,7 @@ def score_file_name(frt):
 def write_scores(scores, folder):
     """Write `scores` to `folder` as ``scores_YYYYMMDDHH.nc``; returns the path."""
     frt = start_time(scores, "scores")
+    check_hour_aligned(frt, "scores")
     return _write_atomic(scores, Path(folder) / score_file_name(frt))
 
 
@@ -301,33 +317,48 @@ def _check_same_grid(datasets, names, spatial_dims):
                 )
 
 
-def _check_unique_start_times(datasets, names):
+def check_unique_start_times(starts, names):
+    """Raise InputContractError if two `names` have the same start time."""
     seen = {}
-    for ds, name in zip(datasets, names):
-        frt = start_time(ds, name)
+    for frt, name in zip(starts, names):
         if frt in seen:
             raise InputContractError(
                 f"{seen[frt]} and {name} have the same start time"
-                f" {_times([frt])[0]}; a window must have one score file per"
-                " start time"
+                f" {_times([frt])[0]}; each start time needs exactly one file"
+                " (they would write the same score file)"
             )
         seen[frt] = name
+
+
+def _check_unique_start_times(datasets, names):
+    check_unique_start_times(
+        [start_time(ds, name) for ds, name in zip(datasets, names)], names
+    )
 
 
 def expected_start_times(datasets, by, start, stop, frequency):
     """Start times on the `frequency` grid with samples in ``[start, stop)``.
 
     By start time these are the grid times in the window. By valid time they
-    are those whose lead times, the steps of the score files `datasets`, reach
-    into the window, so a forecast started before the window is expected when
-    its longest lead time falls in it.
+    are the union, over the steps of the score files `datasets`, of the grid
+    times whose valid time at that step falls in the window, so a forecast
+    started before the window is expected when one of its steps falls in it,
+    and the steps between the shortest and longest one do not matter unless
+    they exist.
     """
-    lo, hi = start, stop
-    if by == "valid_time":
-        steps = pd.TimedeltaIndex(
-            np.unique(np.concatenate([ds["step"].values for ds in datasets]))
-        )
-        lo, hi = start - steps.max(), stop - steps.min()
+    if by == "start_time":
+        return _grid(start, stop, frequency)
+    steps = pd.TimedeltaIndex(
+        np.unique(np.concatenate([ds["step"].values for ds in datasets]))
+    )
+    expected = pd.DatetimeIndex([])
+    for step in steps:
+        expected = expected.union(_grid(start - step, stop - step, frequency))
+    return expected
+
+
+def _grid(lo, hi, frequency):
+    """Times on the `frequency` grid (from 00 UTC) in ``[lo, hi)``."""
     grid = pd.date_range(lo.ceil(frequency), hi, freq=frequency)
     return grid[grid < hi]
 
@@ -428,7 +459,7 @@ def aggregate(paths, start, end, config):
         when = frt + combined["step"] if by == "valid_time" else frt
         samples = (when >= start.to_datetime64()) & (when < stop.to_datetime64())
         for key in keys:
-            samples = samples & combined[key].notnull()
+            samples = samples & np.isfinite(combined[key])
         count = samples.sum("forecast_reference_time")
         enough = count >= config.aggregation.min_count
 

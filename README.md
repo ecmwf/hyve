@@ -122,7 +122,10 @@ the same name override it. Its `structure` key names the input structure, and
 the command must match it: `reforecast` (the default without a subcommand) is
 scored without a subcommand, `medium_range` with the `score` and `aggregate`
 subcommands below. A mismatch, or a key that does not apply to the structure,
-is an error.
+is an error. So is a file that does not exist or cannot be read, that is not
+valid YAML, or whose top level is not a mapping of settings (for example a
+list): the command exits with status 1 and an `Error: ...` message
+naming the file.
 
 ```yaml
 structure: reforecast         # default without a subcommand
@@ -176,7 +179,7 @@ climatology: climatology.nc   # optional benchmark, for score
 aggregation:                  # for aggregate
   by: valid_time              # or start_time
   min_count: 1                # cells with fewer samples are NaN
-  start_frequency: 1D         # time between start times: 1D, 12h, 6h, ...
+  start_frequency: 1D         # time between start times: 1D, 12h, 6h, ... (whole hours)
   allow_missing: false        # true: aggregate despite missing start times
 ```
 
@@ -210,6 +213,13 @@ fails, naming the unmatched times, so select the 6-hourly steps first (with
 (`step`, *spatial dims*), with the coordinates `valid_time(step)` and
 `forecast_reference_time`.
 
+The file name holds the start time to the hour, so start times must be full
+hours (00:00, 06:00, 12:00 UTC, ...) and each start time can be in one file
+only. Before scoring or writing anything, `score` checks every forecast file of
+the folder and stops with an error naming the files if two have the same start
+time (for example a rerun saved under another name) or if one starts at a time
+such as 12:30, which would otherwise overwrite the file of 12:00.
+
 - Step 0 (the initial condition) is not scored.
 - Persistence is the reanalysis at the start time.
 - The climatology is taken for each valid time: the day of year of the valid
@@ -229,9 +239,14 @@ window by valid time, the folder must hold the scores of the forecasts started
 up to the longest lead time before the month.
 
 The window must be complete: every start time on the `start_frequency` grid
-(from 00 UTC) that has a sample in the window needs its score file. By valid
-time these run from the window start minus the longest lead time to the window
-end minus the shortest one, taking the lead times from the score files. A
+(from 00 UTC) that has a sample in the window needs its score file.
+`start_frequency` must be a whole number of hours that divides a day (`1D`,
+`12h`, `6h`, `1h`, ...), since score files are named by the hour of the start
+time; a value such as `30min` is a configuration error. By valid
+time these are the start times for which some lead time of the score files
+(not every time between the shortest and the longest one) falls in the window:
+with lead times of 24 h and 72 h, the window of 3 October needs the starts of
+30 September and 2 October, not that of 1 October. A
 missing start time is an error naming it; with `allow_missing: true`
 (`--allow_missing`, or `--no-allow_missing` to override the file) it is a warning and the means use the files present. The
 output records `expected_start_times` and `missing_start_times` as attributes.
@@ -240,8 +255,8 @@ files with the same start time are an error, so a rerun saved under another
 name is not counted twice.
 
 Each cell is averaged over the
-samples where every score is finite, so forecast and benchmarks always share
-the same samples. The output file has, on (`step`, *spatial dims*):
+samples where every score is finite (neither NaN nor infinite), so forecast
+and benchmarks always share the same samples. The output file has, on (`step`, *spatial dims*):
 
 | Variable            | Meaning |
 | ------------------- | ------- |

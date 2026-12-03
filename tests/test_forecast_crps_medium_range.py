@@ -14,7 +14,7 @@ import xarray as xr
 
 from hyve.tools import forecast_crps
 from hyve.tools.forecast_crps import cli, medium_range
-from hyve.tools.forecast_crps.config import ForecastCrpsConfig
+from hyve.tools.forecast_crps.config import ForecastCrpsConfig, load_config
 from hyve.tools.forecast_crps.errors import (
     DimensionMismatchError,
     GridMismatchError,
@@ -1080,3 +1080,220 @@ def test_cli_missing_data_exits_1(monkeypatch, tmp_path, capsys):
     assert len(errors) == 1
     assert "must cover the longest lead time" in errors[0]
     assert not (tmp_path / "scores" / "scores_2025100100.nc").exists()
+
+
+# ------------------------------------------- batch of forecasts to score
+
+
+def _score_args(tmp_path, folder):
+    return [
+        "score",
+        "--forecast", str(folder),
+        "--reanalysis", str(tmp_path / "reanalysis.nc"),
+        "--spatial_dims", "point",
+        "--output", str(tmp_path / "scores"),
+    ]  # fmt: skip
+
+
+def test_cli_score_rejects_duplicate_start_times_before_writing(
+    monkeypatch, tmp_path, capsys
+):
+    folder = _write_inputs(tmp_path)
+    # a rerun saved under another name: same start time as 2025100100.nc
+    _forecast("2025-10-01", seed=99).to_netcdf(folder / "rerun_2025100100.nc")
+    with pytest.raises(SystemExit) as exc:
+        _main(monkeypatch, *_score_args(tmp_path, folder))
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "2025100100.nc" in err and "rerun_2025100100.nc" in err
+    assert "same start time" in err
+    # nothing is written, not even the valid files that sort before the clash
+    assert not list((tmp_path / "scores").glob("*"))
+
+
+def test_cli_score_rejects_start_times_off_the_hour(monkeypatch, tmp_path, capsys):
+    folder = _write_inputs(tmp_path)
+    # would be named scores_2025100112.nc, like the 12:00 start
+    _forecast("2025-10-01 12:30").to_netcdf(folder / "off_hour.nc")
+    with pytest.raises(SystemExit) as exc:
+        _main(monkeypatch, *_score_args(tmp_path, folder))
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "off_hour.nc" in err and "full hour" in err
+    assert not list((tmp_path / "scores").glob("*"))
+
+
+def test_write_scores_rejects_start_times_off_the_hour(tmp_path):
+    ds = _scores("2025-10-01 12:30")
+    with pytest.raises(InputContractError, match="full hour"):
+        medium_range.write_scores(ds, tmp_path)
+    assert not list(tmp_path.glob("*"))
+
+
+# ---------------------------------- completeness with sparse lead times
+
+
+def test_complete_window_with_sparse_steps_is_accepted(tmp_path):
+    # steps 24 h and 72 h: valid on 3 Oct from the runs of 2 Oct (24 h) and
+    # 30 Sep (72 h); the run of 1 Oct (valid 2 and 4 Oct) has no sample there
+    paths = _write_all(
+        tmp_path / "scores",
+        [
+            _scores("2025-09-30", steps_h=(24, 72)),
+            _scores("2025-10-02", steps_h=(24, 72)),
+        ],
+    )
+    out = medium_range.aggregate(paths, "2025-10-03", "2025-10-03", _config())
+    assert out.attrs["expected_start_times"] == 2
+    assert out.attrs["missing_start_times"] == ""
+    # each step has one sample: 24 h from the run of 2 Oct, 72 h from 30 Sep
+    np.testing.assert_array_equal(out["count"], 1)
+    np.testing.assert_allclose(out.crps_forecast.sel(step=pd.Timedelta("24h")), 2)
+    np.testing.assert_allclose(out.crps_forecast.sel(step=pd.Timedelta("72h")), 30)
+
+
+@pytest.mark.parametrize(
+    "by, steps_h, frequency, expected",
+    [
+        # sparse steps: 1 Oct is neither 3 Oct - 24 h nor 3 Oct - 72 h
+        ("valid_time", (24, 72), "1D", ["2025-09-30", "2025-10-02"]),
+        # steps 24, 48, 72 h reach 3 Oct from 30 Sep, 1 Oct and 2 Oct
+        (
+            "valid_time",
+            (24, 48, 72),
+            "1D",
+            ["2025-09-30", "2025-10-01", "2025-10-02"],
+        ),
+        # a 12-hourly grid: the 12 UTC starts also reach the window
+        (
+            "valid_time",
+            (24, 72),
+            "12h",
+            ["2025-09-30 00:00", "2025-09-30 12:00"]
+            + ["2025-10-02 00:00", "2025-10-02 12:00"],
+        ),
+        # the start-time mode ignores the steps
+        ("start_time", (24, 72), "1D", ["2025-10-03"]),
+    ],
+)
+def test_expected_start_times_follow_the_steps_that_exist(
+    by, steps_h, frequency, expected
+):
+    datasets = [_scores("2025-10-01", steps_h=steps_h)]
+    lo, hi = medium_range._window("2025-10-03", "2025-10-03")
+    got = medium_range.expected_start_times(
+        datasets, by, lo, hi, pd.Timedelta(frequency)
+    )
+    assert list(got) == list(pd.to_datetime(expected))
+
+
+def test_sparse_steps_still_report_a_missing_start_time(tmp_path):
+    paths = _write_all(tmp_path / "scores", [_scores("2025-09-30", steps_h=(24, 72))])
+    with pytest.raises(MissingDataError, match="1 of the 2 .*2025-10-02T00:00"):
+        medium_range.aggregate(paths, "2025-10-03", "2025-10-03", _config())
+
+
+# ------------------------------------------------------ finite samples
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf])
+@pytest.mark.parametrize(
+    "key", ["crps_forecast", "crps_persistence", "crps_climatology"]
+)
+def test_infinite_scores_are_not_samples(tmp_path, key, bad):
+    a, b = _scores("2025-10-01", value=1), _scores("2025-10-02", value=3)
+    b[key].loc[{"point": 10}] = bad
+    paths = _write_all(tmp_path / "scores", [a, b])
+    config = _config(aggregation={"by": "start_time"})
+    out = medium_range.aggregate(paths, "2025-10-01", "2025-10-02", config)
+    np.testing.assert_array_equal(out["count"].sel(point=10), 1)
+    np.testing.assert_array_equal(out["count"].sel(point=[11, 12]), 2)
+    for name in out.data_vars:
+        assert np.isfinite(out[name].sel(point=10)).all(), name
+    np.testing.assert_allclose(out.crps_forecast.sel(point=10), 1)
+    np.testing.assert_allclose(out.crps_persistence.sel(point=10), 2)
+    np.testing.assert_allclose(out.crps_climatology.sel(point=10), 4)
+    np.testing.assert_allclose(out.crpss_persistence.sel(point=10), 0.5)
+    np.testing.assert_allclose(out.crps_forecast.sel(point=[11, 12]), 2)
+
+
+def test_only_infinite_scores_leave_a_cell_empty(tmp_path):
+    a = _scores("2025-10-01")
+    a["crps_forecast"].loc[{"point": 10}] = np.inf
+    paths = _write_all(tmp_path / "scores", [a])
+    config = _config(aggregation={"by": "start_time"})
+    out = medium_range.aggregate(paths, "2025-10-01", "2025-10-01", config)
+    np.testing.assert_array_equal(out["count"].sel(point=10), 0)
+    assert out.crps_forecast.sel(point=10).isnull().all()
+    assert out.crpss_persistence.sel(point=10).isnull().all()
+
+
+# --------------------------------------------- configuration file errors
+
+
+# the three entry points, with arguments that need no existing input
+CONFIG_ENTRY_POINTS = pytest.mark.parametrize(
+    "argv",
+    [
+        ["--reanalysis", "r.nc", "--reforecast", "f"],
+        ["score", "--forecast", "f", "--reanalysis", "r.nc", "--output", "o"],
+        ["aggregate", "--scores", "s", "--start", "2025-10-01"]
+        + ["--end", "2025-10-01", "--output", "o.nc"],
+    ],
+    ids=["reforecast", "score", "aggregate"],
+)
+
+
+@CONFIG_ENTRY_POINTS
+@pytest.mark.parametrize(
+    "text, problem",
+    [
+        ("structure: [unclosed\n", "not valid YAML"),
+        ("- structure\n- medium_range\n", "mapping"),
+        ("just a string\n", "mapping"),
+    ],
+    ids=["malformed", "list-root", "scalar-root"],
+)
+def test_cli_config_file_errors_are_reported_not_raised(
+    monkeypatch, tmp_path, capsys, argv, text, problem
+):
+    config = tmp_path / "config.yaml"
+    config.write_text(text)
+    with pytest.raises(SystemExit) as exc:
+        _main(monkeypatch, *argv, "--config", str(config))
+    assert exc.value.code == 1
+    errors = [x for x in capsys.readouterr().err.splitlines() if x.startswith("Error:")]
+    assert len(errors) == 1
+    assert str(config) in errors[0]
+    assert problem in errors[0]
+
+
+def test_empty_config_file_is_still_accepted(monkeypatch, tmp_path):
+    # unchanged: an empty file means no settings
+    config = tmp_path / "config.yaml"
+    config.write_text("")
+    assert load_config(config).structure == "reforecast"
+
+
+@CONFIG_ENTRY_POINTS
+@pytest.mark.parametrize("kind", ["missing", "directory"])
+def test_cli_unreadable_config_path_is_reported_not_raised(
+    monkeypatch, tmp_path, capsys, argv, kind
+):
+    config = tmp_path / "config.yaml"
+    if kind == "directory":
+        config.mkdir()
+    with pytest.raises(SystemExit) as exc:
+        _main(monkeypatch, *argv, "--config", str(config))
+    assert exc.value.code == 1
+    errors = [x for x in capsys.readouterr().err.splitlines() if x.startswith("Error:")]
+    assert len(errors) == 1
+    assert str(config) in errors[0]
+    assert "cannot read" in errors[0]
+
+
+def test_load_config_reports_an_undecodable_file(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_bytes(b"variable: \xff\xfe\n")
+    with pytest.raises(InputContractError, match=r"cannot read.*config\.yaml"):
+        load_config(config)
