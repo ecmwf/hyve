@@ -10,27 +10,6 @@ on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and versions
 follow Semantic Versioning (`MAJOR.MINOR.MICRO`). The package is published on
 PyPI as `hydro-verification`.
 
-## [Unreleased]
-
-### Changed
-
-- **Breaking:** hyve now requires `earthkit-data>=1.3` and `earthkit-meteo>=1`
-  (the 1.x packages, with `earthkit-utils>=1`), replacing `earthkit-data~=0.20`
-  and `earthkit-meteo>=0.6,<1`. An environment that still holds earthkit 0.x must
-  upgrade, and other packages in it that pin earthkit 0.x will conflict (#60).
-- **Breaking:** the minimum Python version is now 3.11. earthkit-data 1.3 needs
-  the `eccodeslib` and `eckit` wheels, which are not published for Python 3.10
-  (#60).
-- The CRPS is computed with `earthkit.meteo.score.array.crps_from_ensemble`, the
-  1.x name of the function that was `crps`. The scores are unchanged (#60).
-- earthkit-data 1.x names some dimensions and options differently, which affects
-  `to_xarray_options` and the coordinate names in the configuration: the
-  ensemble dimension is `member` (it was `number`) and holds strings, and the
-  `time_dim_mode` option is replaced by `time_dims`. The `list-of-dicts` source
-  takes the 1.x field components (`parameter`, `time`, `ensemble`, `geography`)
-  instead of GRIB keys. Check the `coords` and `to_xarray_options` of existing
-  configurations (#60).
-
 ## [0.1.0] - 2026-12-03
 
 This release adds `hyve-forecast-crps`, which scores reforecasts on stations or
@@ -120,6 +99,23 @@ earthkit-meteo. Read the Changed section before upgrading.
   install instructions with the `uv` workflow.
 
 ### Changed
+
+- **Breaking:** hyve now requires `earthkit-data>=1.3` and `earthkit-meteo>=1`
+  (the 1.x packages, with `earthkit-utils>=1`), replacing `earthkit-data~=0.20`
+  and `earthkit-meteo>=0.6,<1`. An environment that still holds earthkit 0.x must
+  upgrade, and other packages in it that pin earthkit 0.x will conflict (#60).
+- **Breaking:** the minimum Python version is now 3.11. earthkit-data 1.3 needs
+  the `eccodeslib` and `eckit` wheels, which are not published for Python 3.10
+  (#60).
+- The CRPS is computed with `earthkit.meteo.score.array.crps_from_ensemble`, the
+  1.x name of the function that was `crps`. The scores are unchanged (#60).
+- earthkit-data 1.x names some dimensions and options differently, which affects
+  `to_xarray_options` and the coordinate names in the configuration: the
+  ensemble dimension is `member` (it was `number`) and holds strings, and the
+  `time_dim_mode` option is replaced by `time_dims`. The `list-of-dicts` source
+  takes the 1.x field components (`parameter`, `time`, `ensemble`, `geography`)
+  instead of GRIB keys. Check the `coords` and `to_xarray_options` of existing
+  configurations (#60).
 
 - **Breaking:** the `grid.source` setting of `hyve-extract-timeseries` is now
   `name`, `options` and `variable` instead of a one-key mapping from the source
