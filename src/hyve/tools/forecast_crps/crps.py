@@ -6,7 +6,7 @@
 
 import numpy as np
 import xarray as xr
-from earthkit.meteo.score.array import crps as ensemble_crps
+from earthkit.meteo.score.array import crps_from_ensemble as ensemble_crps
 
 from hyve.tools.forecast_crps.errors import DimensionMismatchError, InputContractError
 

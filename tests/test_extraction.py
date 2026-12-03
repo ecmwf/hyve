@@ -51,22 +51,24 @@ def dummy_grid_data():
     list_of_dicts.append(
         {
             "values": temperature_values[0].flatten(),
-            "param": "temperature",
-            "date": 20240101,
-            "time": 0,
-            "distinctLatitudes": lats.tolist(),
-            "distinctLongitudes": lons.tolist(),
+            "parameter": {"variable": "temperature"},
+            "time": {"base_datetime": "2024-01-01T00:00:00"},
+            "geography": {
+                "distinct_latitudes": lats.tolist(),
+                "distinct_longitudes": lons.tolist(),
+            },
         }
     )
 
     list_of_dicts.append(
         {
             "values": temperature_values[1].flatten(),
-            "param": "temperature",
-            "date": 20240102,
-            "time": 0,
-            "distinctLatitudes": lats.tolist(),
-            "distinctLongitudes": lons.tolist(),
+            "parameter": {"variable": "temperature"},
+            "time": {"base_datetime": "2024-01-02T00:00:00"},
+            "geography": {
+                "distinct_latitudes": lats.tolist(),
+                "distinct_longitudes": lons.tolist(),
+            },
         }
     )
 
@@ -92,19 +94,21 @@ def descending_lat_grid_data():
     return [
         {
             "values": vals_t0,
-            "param": "temperature",
-            "date": 20240101,
-            "time": 0,
-            "distinctLatitudes": lats_desc,
-            "distinctLongitudes": lons,
+            "parameter": {"variable": "temperature"},
+            "time": {"base_datetime": "2024-01-01T00:00:00"},
+            "geography": {
+                "distinct_latitudes": lats_desc,
+                "distinct_longitudes": lons,
+            },
         },
         {
             "values": vals_t1,
-            "param": "temperature",
-            "date": 20240102,
-            "time": 0,
-            "distinctLatitudes": lats_desc,
-            "distinctLongitudes": lons,
+            "parameter": {"variable": "temperature"},
+            "time": {"base_datetime": "2024-01-02T00:00:00"},
+            "geography": {
+                "distinct_latitudes": lats_desc,
+                "distinct_longitudes": lons,
+            },
         },
     ]
 

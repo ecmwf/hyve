@@ -2,10 +2,26 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from datetime import datetime
+
 import numpy as np
 import pytest
 
 from hyve.hydrostats.stat_calc import stat_calc
+
+
+def _field(date: int, hour: int, member: int, variable: str, values: list) -> dict:
+    """Describe one field with earthkit-data 1.x components for list-of-dicts."""
+    return {
+        "values": values,
+        "parameter": {"variable": variable},
+        "time": {
+            "base_datetime": datetime(
+                date // 10000, date // 100 % 100, date % 100, hour
+            )
+        },
+        "ensemble": {"member": member},
+    }
 
 
 def _wrap_lod(dicts: list[dict]) -> dict:
@@ -18,17 +34,17 @@ def simulation_source_config():
     """earthkit-data list-of-dicts source config for simulation data."""
     return _wrap_lod(
         [
-            {"date": 20240101, "time": 0, "number": 1, "param": "dis", "values": [1.0]},
-            {"date": 20240102, "time": 0, "number": 1, "param": "dis", "values": [2.0]},
-            {"date": 20240101, "time": 0, "number": 2, "param": "dis", "values": [1.0]},
-            {"date": 20240102, "time": 0, "number": 2, "param": "dis", "values": [2.0]},
+            _field(20240101, 0, 1, "dis", [1.0]),
+            _field(20240102, 0, 1, "dis", [2.0]),
+            _field(20240101, 0, 2, "dis", [1.0]),
+            _field(20240102, 0, 2, "dis", [2.0]),
             # Stations that only exist in sim should be ignored
-            {"date": 20240101, "time": 0, "number": 3, "param": "dis", "values": [8.0]},
-            {"date": 20240102, "time": 0, "number": 3, "param": "dis", "values": [9.0]},
+            _field(20240101, 0, 3, "dis", [8.0]),
+            _field(20240102, 0, 3, "dis", [9.0]),
             # Times that only exist in sim should be ignored
-            {"date": 20240101, "time": 6, "number": 1, "param": "dis", "values": [7.0]},
-            {"date": 20240101, "time": 6, "number": 2, "param": "dis", "values": [4.0]},
-            {"date": 20240101, "time": 6, "number": 3, "param": "dis", "values": [5.0]},
+            _field(20240101, 6, 1, "dis", [7.0]),
+            _field(20240101, 6, 2, "dis", [4.0]),
+            _field(20240101, 6, 3, "dis", [5.0]),
         ]
     )
 
@@ -38,17 +54,17 @@ def observation_source_config():
     """earthkit-data list-of-dicts source config for observation data."""
     return _wrap_lod(
         [
-            {"date": 20240101, "time": 0, "number": 1, "param": "d", "values": [1.0]},
-            {"date": 20240102, "time": 0, "number": 1, "param": "d", "values": [2.0]},
-            {"date": 20240101, "time": 0, "number": 2, "param": "d", "values": [2.0]},
-            {"date": 20240102, "time": 0, "number": 2, "param": "d", "values": [1.0]},
+            _field(20240101, 0, 1, "d", [1.0]),
+            _field(20240102, 0, 1, "d", [2.0]),
+            _field(20240101, 0, 2, "d", [2.0]),
+            _field(20240102, 0, 2, "d", [1.0]),
             # Stations that only exist in obs should be ignored
-            {"date": 20240101, "time": 0, "number": 4, "param": "d", "values": [9.0]},
-            {"date": 20240102, "time": 0, "number": 4, "param": "d", "values": [9.0]},
+            _field(20240101, 0, 4, "d", [9.0]),
+            _field(20240102, 0, 4, "d", [9.0]),
             # Times that only exist in obs should be ignored
-            {"date": 20240102, "time": 6, "number": 1, "param": "d", "values": [1.0]},
-            {"date": 20240102, "time": 6, "number": 2, "param": "d", "values": [5.0]},
-            {"date": 20240102, "time": 6, "number": 4, "param": "d", "values": [9.0]},
+            _field(20240102, 6, 1, "d", [1.0]),
+            _field(20240102, 6, 2, "d", [5.0]),
+            _field(20240102, 6, 4, "d", [9.0]),
         ]
     )
 
@@ -69,12 +85,12 @@ def test_stat_calc(simulation_source_config, observation_source_config):
     config = {
         "sim": {
             "source": simulation_source_config,
-            "coords": {"s": "number", "t": "forecast_reference_time"},
+            "coords": {"s": "member", "t": "forecast_reference_time"},
         },
         "obs": {
             "source": observation_source_config,
-            "to_xarray_options": {"time_dim_mode": "valid_time"},
-            "coords": {"s": "number", "t": "valid_time"},
+            "to_xarray_options": {"time_dims": ["valid_time"]},
+            "coords": {"s": "member", "t": "valid_time"},
         },
         "stats": ["mae", "correlation"],
         "output": {"coords": {"s": "station", "t": "time"}},
@@ -82,7 +98,7 @@ def test_stat_calc(simulation_source_config, observation_source_config):
 
     result = stat_calc(config)
 
-    assert set(result["station"].to_numpy()) == {1, 2}
+    assert set(result["station"].to_numpy()) == {"1", "2"}
     np.testing.assert_allclose(result["mae"].to_numpy().ravel(), [0.0, 1.0])
     np.testing.assert_allclose(result["correlation"].to_numpy().ravel(), [1.0, -1.0])
 
@@ -100,74 +116,32 @@ def test_stat_calc_with_nans():
     """
     sim_source = _wrap_lod(
         [
-            {"date": 20240101, "time": 0, "number": 1, "param": "q", "values": [1.0]},
-            {"date": 20240102, "time": 0, "number": 1, "param": "q", "values": [-1.0]},
-            {"date": 20240101, "time": 0, "number": 2, "param": "q", "values": [1.0]},
-            {
-                "date": 20240102,
-                "time": 0,
-                "number": 2,
-                "param": "q",
-                "values": [np.nan],
-            },
-            {
-                "date": 20240101,
-                "time": 0,
-                "number": 3,
-                "param": "q",
-                "values": [np.nan],
-            },
-            {
-                "date": 20240102,
-                "time": 0,
-                "number": 3,
-                "param": "q",
-                "values": [np.nan],
-            },
+            _field(20240101, 0, 1, "q", [1.0]),
+            _field(20240102, 0, 1, "q", [-1.0]),
+            _field(20240101, 0, 2, "q", [1.0]),
+            _field(20240102, 0, 2, "q", [np.nan]),
+            _field(20240101, 0, 3, "q", [np.nan]),
+            _field(20240102, 0, 3, "q", [np.nan]),
         ]
     )
     obs_source = _wrap_lod(
         [
-            {
-                "date": 20240101,
-                "time": 0,
-                "number": 1,
-                "param": "q",
-                "values": [1.0],
-            },
-            {
-                "date": 20240102,
-                "time": 0,
-                "number": 1,
-                "param": "q",
-                "values": [np.nan],
-            },
-            {
-                "date": 20240101,
-                "time": 0,
-                "number": 2,
-                "param": "q",
-                "values": [np.nan],
-            },
-            {"date": 20240102, "time": 0, "number": 2, "param": "q", "values": [2.0]},
-            {
-                "date": 20240101,
-                "time": 0,
-                "number": 3,
-                "param": "q",
-                "values": [np.nan],
-            },
-            {"date": 20240102, "time": 0, "number": 3, "param": "q", "values": [1.0]},
+            _field(20240101, 0, 1, "q", [1.0]),
+            _field(20240102, 0, 1, "q", [np.nan]),
+            _field(20240101, 0, 2, "q", [np.nan]),
+            _field(20240102, 0, 2, "q", [2.0]),
+            _field(20240101, 0, 3, "q", [np.nan]),
+            _field(20240102, 0, 3, "q", [1.0]),
         ]
     )
     config = {
         "sim": {
             "source": sim_source,
-            "coords": {"s": "number", "t": "forecast_reference_time"},
+            "coords": {"s": "member", "t": "forecast_reference_time"},
         },
         "obs": {
             "source": obs_source,
-            "coords": {"s": "number", "t": "forecast_reference_time"},
+            "coords": {"s": "member", "t": "forecast_reference_time"},
         },
         "stats": ["mae", "br"],
         "output": {"coords": {"s": "station", "t": "time"}},
@@ -176,13 +150,13 @@ def test_stat_calc_with_nans():
     result = stat_calc(config)
 
     # Station 1: sim=[1.0, -1.0], obs=[1.0, nan] -> mae=0.0, br=0.0
-    np.testing.assert_allclose(result["mae"].sel(station=1).to_numpy(), 0.0)
-    np.testing.assert_allclose(result["br"].sel(station=1).to_numpy(), 0.0)
+    np.testing.assert_allclose(result["mae"].sel(station="1").to_numpy(), 0.0)
+    np.testing.assert_allclose(result["br"].sel(station="1").to_numpy(), 0.0)
 
     # Station 2: sim=[1.0, nan], obs=[nan, 2.0] -> mae=nan, br=0.5
-    assert np.isnan(result["mae"].sel(station=2).to_numpy())
-    np.testing.assert_allclose(result["br"].sel(station=2).to_numpy(), 0.5)
+    assert np.isnan(result["mae"].sel(station="2").to_numpy())
+    np.testing.assert_allclose(result["br"].sel(station="2").to_numpy(), 0.5)
 
     # Station 3: sim=[nan, nan], obs=[nan, 1.0] -> mae=nan, br=nan
-    assert np.isnan(result["mae"].sel(station=3).to_numpy())
-    assert np.isnan(result["br"].sel(station=3).to_numpy())
+    assert np.isnan(result["mae"].sel(station="3").to_numpy())
+    assert np.isnan(result["br"].sel(station="3").to_numpy())
