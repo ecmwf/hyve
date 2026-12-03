@@ -30,6 +30,7 @@ SPDX-License-Identifier: Apache-2.0
 > This software is **Emerging** and subject to ECMWF's guidelines on [Software Maturity](https://github.com/ecmwf/codex/raw/refs/heads/main/Project%20Maturity).
 
 Hyve is a library and toolkit for hydrological verification.
+See [CHANGELOG.md](CHANGELOG.md) for the changes in each release.
 
 ## Installation
 
