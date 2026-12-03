@@ -8,7 +8,7 @@
 
 import sys
 
-from earthkit.meteo.score.array import crps as ensemble_crps  # noqa: F401
+from earthkit.meteo.score.array import crps_from_ensemble as ensemble_crps  # noqa: F401
 
 from hyve.tools.forecast_crps import (  # noqa: F401
     CoordinateMismatchError,

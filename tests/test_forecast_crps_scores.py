@@ -102,7 +102,7 @@ def test_crps_is_computed_by_earthkit_meteo(monkeypatch):
 
     def spy(x, y, nan_policy="propagate"):
         calls.append(nan_policy)
-        return ekm_array.crps(x, y, nan_policy=nan_policy)
+        return ekm_array.crps_from_ensemble(x, y, nan_policy=nan_policy)
 
     monkeypatch.setattr(crps_module, "ensemble_crps", spy)
     single_step_crps([[1.0], [2.0], [3.0]], [2.0])

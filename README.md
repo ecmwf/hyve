@@ -40,6 +40,9 @@ Get the latest release from PyPI
 pip install hydro-verification
 ```
 
+hyve needs Python 3.11 or newer, earthkit-data 1.3 or newer and earthkit-meteo 1
+or newer.
+
 or, for unreleased changes,
 
 ```
@@ -193,7 +196,8 @@ Inputs of `score`:
 | Climatology | *ensemble dim*, `doy`, `issue_hour`, *spatial dims* | as written by `hyve-clim-benchmark` |
 
 The ensemble dimension is `ensemble_dim` (`ensemble` by default, `number` in
-GRIB-derived files). The lead-time dimension depends on `lead_time_dim`:
+files read with cfgrib, `member` in earthkit-data 1.x output). The lead-time
+dimension depends on `lead_time_dim`:
 
 - `time` (default): `time` holds the valid times.
 - `step`: `step` holds the lead times (time differences) from
